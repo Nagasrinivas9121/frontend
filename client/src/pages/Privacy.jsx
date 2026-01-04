@@ -45,7 +45,7 @@ export default function Privacy() {
 
         <h2 className="font-semibold text-lg">Contact</h2>
         <p>
-          Email: <b>support@automatrixx.ai</b>
+          Email: <b>automatrixxai@gmail.com</b>
         </p>
       </section>
     </div>
