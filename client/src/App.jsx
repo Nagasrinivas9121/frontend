@@ -9,6 +9,8 @@ import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import PricingPage from "./pages/PricingPage";
 import Privacy from "./pages/Privacy";
+import Terms from "./pages/Terms";
+import Contact from "./pages/Contact";
 
 /* =======================
    USER APP PAGES
@@ -105,6 +107,8 @@ export default function App() {
         <Route path="/" element={<Landing />} />
         <Route path="/pricing" element={<PricingPage />} />
         <Route path="/privacy" element={<Privacy />} />
+        <Route path="/terms" element={<Terms />} />
+        <Route path="/contact" element={<Contact />} />
 
         <Route element={<AlreadyAuthRedirect />}>
           <Route path="/login" element={<Login />} />

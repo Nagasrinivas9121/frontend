@@ -1,221 +1,173 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import AIReplyComposer from "../components/AIReplyComposer";
-import MessageList from "../components/MessageList";
-import api from "../api/api";
-import LoadingSpinner from "../components/ui/LoadingSpinner";
-import { useUser } from "../context/UserContext";
+import axios from "axios";
 
-// ---------------------------------------------------
-// BADGE HELPERS
-// ---------------------------------------------------
-const statusBadge = (status = "") => {
-  const normalized = status?.toLowerCase();
-
-  const colors = {
-    open: "bg-blue-100 text-blue-700",
-    in_progress: "bg-yellow-100 text-yellow-700",
-    closed: "bg-green-100 text-green-700",
-  };
-
-  const labelMap = {
-    open: "Open",
-    in_progress: "In Progress",
-    closed: "Closed",
-  };
-
-  return (
-    <span
-      className={`px-3 py-1 rounded-lg text-sm font-medium ${
-        colors[normalized] || "bg-gray-200 text-gray-700"
-      }`}
-    >
-      {labelMap[normalized] || "Unknown"}
-    </span>
-  );
-};
-
-const priorityBadge = (priority = "") => {
-  const normalized = priority?.toLowerCase();
-
-  const colors = {
-    high: "bg-red-100 text-red-700",
-    medium: "bg-orange-100 text-orange-700",
-    low: "bg-gray-100 text-gray-700",
-  };
-
-  return (
-    <span
-      className={`px-3 py-1 rounded-lg text-sm font-medium ${
-        colors[normalized] || "bg-gray-200 text-gray-700"
-      }`}
-    >
-      {normalized ? normalized.charAt(0).toUpperCase() + normalized.slice(1) : "N/A"}
-    </span>
-  );
-};
-
-// ---------------------------------------------------
+const API_BASE = "http://localhost:8081";
 
 export default function TicketDetails() {
-  const { id } = useParams();
-  const { user } = useUser();
+  const { id } = useParams(); // ✅ route must be /app/tickets/:id
+  const ticketId = Number(id);
 
-  const [ticket, setTicket] = useState(null);
+  const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
 
-  // ---------------------------------------------------
-  // TRIAL + AI LIMIT LOGIC
-  // ---------------------------------------------------
-  const plan = user?.org?.plan || "trial";
-  const trialEnds = user?.org?.trialEndsAt
-    ? new Date(user.org.trialEndsAt)
-    : null;
+  const chatRef = useRef(null);
 
-  const trialExpired =
-    plan === "trial" && trialEnds && trialEnds.getTime() < Date.now();
+  const token = localStorage.getItem("token"); // ✅ your JWT token
 
-  const aiUsed = user?.org?.aiReplyUsed || 0;
-  const AI_LIMIT = 30;
-  const aiLimitReached = plan === "trial" && aiUsed >= AI_LIMIT;
+  const axiosAuth = axios.create({
+    baseURL: API_BASE,
+    headers: {
+      Authorization: token ? `Bearer ${token}` : "",
+      "Content-Type": "application/json",
+    },
+  });
 
-  // ---------------------------------------------------
-  // FETCH TICKET (GUARD new)
-  // ---------------------------------------------------
-  useEffect(() => {
-    if (id === "new") {
-      setTicket(null);
+  const scrollToBottom = () => {
+    setTimeout(() => {
+      if (chatRef.current) {
+        chatRef.current.scrollTop = chatRef.current.scrollHeight;
+      }
+    }, 50);
+  };
+
+  const loadMessages = async () => {
+    if (!ticketId || isNaN(ticketId)) return;
+
+    try {
+      const res = await axiosAuth.get(`/api/tickets/${ticketId}/messages`);
+      setMessages(res.data || []);
+      setError("");
+      scrollToBottom();
+    } catch (e) {
+      setError("Ticket not found or you have no access.");
+    } finally {
       setLoading(false);
-      return;
     }
+  };
 
-    setLoading(true);
-    api
-      .get(`/api/tickets/${id}`)
-      .then((res) => setTicket(res.data))
-      .catch(() => setTicket(null))
-      .finally(() => setLoading(false));
-  }, [id]);
+  useEffect(() => {
+    loadMessages();
+  }, [ticketId]);
 
-  // ---------------------------------------------------
-  // STATES
-  // ---------------------------------------------------
-  if (id === "new") {
-    return (
-      <div className="p-6 bg-yellow-50 dark:bg-slate-800 text-yellow-700 dark:text-yellow-300 rounded-xl">
-        Creating a new ticket…
-      </div>
-    );
-  }
+  // ✅ Polling realtime (every 3 sec)
+  useEffect(() => {
+    if (!ticketId || isNaN(ticketId)) return;
 
-  if (loading) {
-    return (
-      <div className="flex justify-center py-20">
-        <LoadingSpinner text="Loading ticket details..." />
-      </div>
-    );
-  }
+    const interval = setInterval(() => {
+      loadMessages();
+    }, 3000);
 
-  if (!ticket) {
-    return (
-      <div className="p-6 bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 rounded-xl shadow">
-        Ticket not found.
-      </div>
-    );
-  }
+    return () => clearInterval(interval);
+  }, [ticketId]);
 
-  // ---------------------------------------------------
-  // RENDER
-  // ---------------------------------------------------
+  const sendMessage = async () => {
+    if (!text.trim()) return;
+
+    try {
+      await axiosAuth.post(`/api/tickets/${ticketId}/messages`, {
+        sender: "agent",
+        body: text,
+      });
+
+      setText("");
+      await loadMessages();
+    } catch (e) {
+      alert("Send message error");
+    }
+  };
+
+  const bubbleStyle = (sender) => {
+    // ✅ AI = Purple
+    if (sender === "AI")
+      return "bg-purple-600/20 border border-purple-400/30 text-purple-50";
+
+    // ✅ Agent = Blue
+    if (sender === "AGENT")
+      return "bg-blue-600/20 border border-blue-400/30 text-blue-50";
+
+    // ✅ Customer = Green
+    return "bg-green-600/20 border border-green-400/30 text-green-50";
+  };
+
+  const alignStyle = (sender) => {
+    if (sender === "CUSTOMER") return "justify-start";
+    return "justify-end";
+  };
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 p-6 bg-slate-50 dark:bg-slate-900 rounded-xl animate-fadeIn">
-
-      {/* LEFT PANEL */}
-      <div className="lg:col-span-2 space-y-6">
-
-        {/* HEADER */}
-        <div className="bg-white dark:bg-slate-800 p-6 rounded-xl shadow-sm border">
-          <h2 className="text-3xl font-bold text-gray-800 dark:text-white">
-            {ticket.title}
-          </h2>
-
-          <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-            Ticket ID: #{ticket.id}
-          </p>
-
-          <div className="flex items-center gap-3 mt-3">
-            {statusBadge(ticket.status)}
-            {priorityBadge(ticket.priority)}
+    <div className="h-[calc(100vh-30px)] w-full p-4">
+      <div className="h-full bg-[#0B1220] rounded-2xl border border-white/10 shadow-xl flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
+          <div>
+            <h2 className="text-white font-semibold text-lg">Ticket Chat</h2>
+            <p className="text-white/50 text-xs">
+              Ticket ID: {ticketId}
+            </p>
           </div>
         </div>
 
-        {/* CONVERSATION */}
-        <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border p-4">
-          <h3 className="text-lg font-semibold mb-3 text-gray-700 dark:text-gray-200">
-            Conversation
-          </h3>
-          <MessageList ticketId={id} />
+        {/* Messages */}
+        <div
+          ref={chatRef}
+          className="flex-1 overflow-y-auto p-4 space-y-3"
+        >
+          {loading && (
+            <p className="text-white/60 text-sm">Loading messages...</p>
+          )}
+
+          {error && (
+            <p className="text-red-400 text-sm font-medium">{error}</p>
+          )}
+
+          {!loading && !error && messages.length === 0 && (
+            <p className="text-white/50 text-sm">No messages yet.</p>
+          )}
+
+          {messages.map((m) => (
+            <div
+              key={m.id}
+              className={`flex ${alignStyle(m.sender)} w-full`}
+            >
+              <div className={`max-w-[75%] px-3 py-2 rounded-xl ${bubbleStyle(m.sender)}`}>
+                <div className="text-[11px] opacity-70 mb-1 flex gap-2">
+                  <span className="font-semibold">{m.sender}</span>
+                  {m.aiGenerated && (
+                    <span className="text-purple-300">(AI)</span>
+                  )}
+                </div>
+
+                <p className="text-sm whitespace-pre-wrap">{m.body}</p>
+
+                <div className="text-[10px] opacity-50 mt-1">
+                  {m.createdAt ? new Date(m.createdAt).toLocaleString() : ""}
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
 
-        {/* AI COMPOSER */}
-        <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border p-4">
-
-          {trialExpired && (
-            <div className="mb-3 p-3 bg-red-100 border border-red-300 rounded-lg text-red-700 text-sm">
-              Trial expired — upgrade to continue using AI replies.
-            </div>
-          )}
-
-          {aiLimitReached && (
-            <div className="mb-3 p-3 bg-yellow-100 border border-yellow-300 rounded-lg text-yellow-800 text-sm">
-              AI reply limit reached ({AI_LIMIT} replies).
-            </div>
-          )}
-
-          <AIReplyComposer
-            ticketId={id}
-            disabled={trialExpired || aiLimitReached}
+        {/* Input */}
+        <div className="p-3 border-t border-white/10 flex gap-2">
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Type reply..."
+            className="flex-1 bg-white/5 text-white border border-white/10 rounded-xl px-3 py-2 outline-none"
+            onKeyDown={(e) => {
+              if (e.key === "Enter") sendMessage();
+            }}
           />
-        </div>
-      </div>
 
-      {/* RIGHT PANEL */}
-      <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm border p-6 h-fit">
-        <h3 className="text-lg font-semibold text-gray-800 dark:text-white">
-          Ticket Details
-        </h3>
-
-        <div className="mt-4 space-y-4 text-sm">
-          <div className="flex justify-between">
-            <span>Status:</span>
-            {statusBadge(ticket.status)}
-          </div>
-
-          <div className="flex justify-between">
-            <span>Priority:</span>
-            {priorityBadge(ticket.priority)}
-          </div>
-
-          <div className="flex justify-between">
-            <span>Customer:</span>
-            <span>{ticket.customerName || ticket.customerEmail || "Unknown"}</span>
-          </div>
-
-          <div className="flex justify-between">
-            <span>Created:</span>
-            <span>
-              {ticket.createdAt
-                ? new Date(ticket.createdAt).toLocaleString()
-                : "—"}
-            </span>
-          </div>
-
-          {ticket.assignee && (
-            <div className="flex justify-between">
-              <span>Assigned To:</span>
-              <span>{ticket.assignee.name}</span>
-            </div>
-          )}
+          <button
+            onClick={sendMessage}
+            className="px-4 py-2 rounded-xl bg-blue-600 text-white font-semibold hover:bg-blue-700 transition"
+          >
+            Send
+          </button>
         </div>
       </div>
     </div>
